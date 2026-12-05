@@ -1,5 +1,7 @@
 osmnx>=2.0.0
 networkx>=3.2
 scikit-learn>=1.4
+lightgbm>=4.3
+ortools>=9.9
 pandas>=2.1
 numpy>=1.26
