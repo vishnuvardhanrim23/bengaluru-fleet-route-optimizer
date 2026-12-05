@@ -1,4 +1,4 @@
-[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)]()
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://bengaluru-fleet-route-optimizer-dqqwmuwxwywjfcjaallvtv.streamlit.app/)
 
 # Bengaluru Hyperlocal Fleet & Dark-Store Route Optimizer
 

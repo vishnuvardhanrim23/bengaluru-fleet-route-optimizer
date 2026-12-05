@@ -11,4 +11,4 @@ jobs:
       - uses: gpenessot/streamlit-keep-alive@main
         with:
           app-urls: |
-            
+            https://bengaluru-fleet-route-optimizer-dqqwmuwxwywjfcjaallvtv.streamlit.app/
