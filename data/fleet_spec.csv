@@ -1,0 +1,7 @@
+rider_id,vehicle_type,capacity_kg,max_range_km,cost_per_km_inr
+RDR-01,EV_Bike,15.0,45.0,2.2
+RDR-02,EV_Bike,15.0,45.0,2.2
+RDR-03,EV_Bike,15.0,45.0,2.2
+RDR-04,E_Scooter,10.0,30.0,1.6
+RDR-05,E_Scooter,10.0,30.0,1.6
+RDR-06,Petrol_Scooter,14.0,60.0,4.5
