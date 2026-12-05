@@ -1,0 +1,14 @@
+name: Keep Streamlit App Awake
+on:
+  schedule:
+    - cron: '0 */8 * * *'
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: gpenessot/streamlit-keep-alive@main
+        with:
+          app-urls: |
+            

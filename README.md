@@ -1,3 +1,5 @@
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)]()
+
 # Bengaluru Hyperlocal Fleet & Dark-Store Route Optimizer
 
 A geospatial Operations Research and Machine Learning dispatch engine modeled for a quick-commerce dark store in **Koramangala 4th Block, Bengaluru**, serving demand clusters across **Koramangala, HSR Layout, Ejipura, and SG Palya**.
