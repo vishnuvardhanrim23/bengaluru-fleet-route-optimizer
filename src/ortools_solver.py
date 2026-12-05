@@ -20,9 +20,9 @@ def solve_cvrptw_ortools(
     """
     Solves the Capacitated Vehicle Routing Problem with Time Windows (CVRPTW) using Google OR-Tools:
     - Batches compatible orders onto multi-stop rider routes respecting vehicle payload (kg) & range (km).
-    - Minimizes total travel time + heavy soft penalties for any SLA deadline breach.
+    - Uses soft SLA upper bounds and disjunction penalties so peak bursts never crash feasibility.
     """
-    num_locations = len(time_matrix)  # 0 = Depot, 1..N = Orders
+    num_locations = len(time_matrix)
     num_vehicles = len(fleet_df)
     depot_idx = 0
 
@@ -40,13 +40,13 @@ def solve_cvrptw_ortools(
     time_cb_idx = routing.RegisterTransitCallback(time_callback)
     routing.SetArcCostEvaluatorOfAllVehicles(time_cb_idx)
 
-    # 2. Time Window Dimension (Enforces order prep release time & soft-constrained SLA deadlines)
-    horizon_sec = 7200  # 2-hour max horizon
+    # 2. Time Window Dimension (Prep release time + soft SLA deadlines)
+    horizon_sec = 10800
     routing.AddDimension(
         time_cb_idx,
-        horizon_sec,  # Allow waiting at depot until order prep finishes
-        horizon_sec,  # Max cumulative route time
-        False,        # Do not force start cumul to zero (allows prep wait)
+        horizon_sec,
+        horizon_sec,
+        False,
         "Time",
     )
     time_dimension = routing.GetDimensionOrDie("Time")
@@ -57,12 +57,12 @@ def solve_cvrptw_ortools(
         earliest_sec = int(row["prep_time_min"] * 60)
         sla_due_sec = int(row["sla_minutes"] * 60)
 
-        # Hard lower bound (cannot deliver before kitchen/picker finishes packing)
         time_dimension.CumulVar(routing_idx).SetMin(earliest_sec)
-        # Soft upper bound: strongly penalize every second past SLA deadline (50 cost units/sec)
         time_dimension.SetCumulVarSoftUpperBound(routing_idx, sla_due_sec, 50)
+        # Allow dropping overflow orders only if single-wave fleet capacity is exceeded
+        routing.AddDisjunction([routing_idx], 1_000_000)
 
-    # 3. Vehicle Payload Capacity Dimension (grams as integers for OR-Tools)
+    # 3. Vehicle Payload Capacity Dimension (grams)
     demands_grams = [0] + [int(round(w * 1000)) for w in orders_df["weight_kg"].tolist()]
     vehicle_caps_grams = [int(round(c * 1000)) for c in fleet_df["capacity_kg"].tolist()]
 
@@ -72,9 +72,9 @@ def solve_cvrptw_ortools(
     demand_cb_idx = routing.RegisterUnaryTransitCallback(demand_callback)
     routing.AddDimensionWithVehicleCapacity(
         demand_cb_idx,
-        0,                   # Zero slack
-        vehicle_caps_grams,  # Heterogeneous EV Bike (15kg) vs E-Scooter (10kg) limits
-        True,                # Start cumul at zero
+        0,
+        vehicle_caps_grams,
+        True,
         "Capacity",
     )
 
@@ -94,9 +94,9 @@ def solve_cvrptw_ortools(
         "Distance",
     )
 
-    # 5. Search Parameters: Savings First-Solution Heuristic + Guided Local Search Metaheuristic
+    # 5. Search Parameters
     search_params = pywrapcp.DefaultRoutingSearchParameters()
-    search_params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PARALLEL_CHEAPEST_INSERTION
+    search_params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
     search_params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
     search_params.time_limit.FromSeconds(solve_seconds)
 
@@ -104,8 +104,13 @@ def solve_cvrptw_ortools(
     if not solution:
         raise RuntimeError("OR-Tools could not find a feasible solution.")
 
-    # Extract KPIs & Routes
-    sla_breaches = 0
+    # Count any capacity-overflow dropped orders as SLA misses
+    dropped_orders = 0
+    for node in range(1, num_locations):
+        if solution.Value(routing.NextVar(manager.NodeToIndex(node))) == manager.NodeToIndex(node):
+            dropped_orders += 1
+
+    sla_breaches = dropped_orders
     total_delivery_time_min = 0.0
     max_lateness_min = 0.0
     total_dist_m = 0.0
@@ -156,16 +161,17 @@ def solve_cvrptw_ortools(
             })
 
     num_orders = len(orders_df)
+    served_count = max(1, num_orders - dropped_orders)
     return {
         "method": "OR-Tools CVRPTW + LightGBM",
-        "orders_served": num_orders,
+        "orders_served": num_orders - dropped_orders,
         "sla_breaches": sla_breaches,
         "sla_compliance_pct": round(((num_orders - sla_breaches) / num_orders) * 100, 1),
-        "avg_delivery_min": round(total_delivery_time_min / num_orders, 2),
+        "avg_delivery_min": round(total_delivery_time_min / served_count, 2),
         "max_lateness_min": round(max_lateness_min, 2),
         "total_fleet_km": round(total_dist_m / 1000.0, 2),
         "total_cost_inr": round(total_cost_inr, 2),
-        "cost_per_order_inr": round(total_cost_inr / num_orders, 2),
+        "cost_per_order_inr": round(total_cost_inr / served_count, 2),
         "routes": routes,
         "route_details": route_details,
     }
@@ -181,25 +187,13 @@ if __name__ == "__main__":
 
     stop_nodes = [depot_node] + orders_df["node_id"].tolist()
     ml_model = train_or_load_traffic_model(G)
-
-    # Stress-test under Friday 8 PM Monsoon Rain Rush Hour!
     rain_time_mat = predict_scenario_time_matrix(G, ml_model, stop_nodes, hour=20, is_rain=1)
 
     greedy_res = run_greedy_dispatch(orders_df, fleet_df, dist_mat, rain_time_mat)
     ortools_res = solve_cvrptw_ortools(orders_df, fleet_df, dist_mat, rain_time_mat, solve_seconds=2)
 
-    print("\n" + "=" * 88)
-    print("BENCHMARK: 8:00 PM MONSOON RUSH HOUR (25 ORDERS, 6 RIDERS — KORAMANGALA / HSR)")
-    print("=" * 88)
     comp_df = pd.DataFrame([
         {k: v for k, v in greedy_res.items() if k not in ("routes", "route_details")},
         {k: v for k, v in ortools_res.items() if k not in ("routes", "route_details")},
     ])
     print(comp_df.to_string(index=False))
-
-    km_saved_pct = ((greedy_res["total_fleet_km"] - ortools_res["total_fleet_km"]) / greedy_res["total_fleet_km"]) * 100
-    print("\n" + "-" * 88)
-    print(f"IMPACT: OR-Tools reduced fleet distance by {km_saved_pct:.1f}% and cut SLA breaches from {greedy_res['sla_breaches']} -> {ortools_res['sla_breaches']}!")
-    print("-" * 88)
-    print("\nOptimized Multi-Order Rider Batches:")
-    print(pd.DataFrame(ortools_res["route_details"]).to_string(index=False))
